@@ -76,7 +76,7 @@
       <button id="btnPrev" class="topBtn iconBtn neutral" onclick="act('prev')" title="Previous (Left)">
         <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
       </button>
-      <button id="btnNext" class="topBtn iconBtn neutral" onclick="act('next')" title="Next (Space/Right)">
+      <button id="btnNext" class="topBtn iconBtn neutral" onclick="act('next')" title="Next (Right)">
         <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
       </button>
       <button class="topBtn iconBtn neutral" onclick="zoomIn()" title="Zoom in (+)">
@@ -106,6 +106,7 @@
         <button id="modeBoxBtn" class="modeBtn" onclick="setMode('box')" title="Box mode (B)">Box</button>
         <button id="modeBrushBtn" class="modeBtn" onclick="setMode('brush')" title="Brush mode (E)">Brush</button>
       </div>
+      <button id="brushTypeBtn" class="topBtn textBtn neutral" type="button" title="Brush: Add" aria-pressed="false"></button>
     </div>
     <div class="topZone topRight">
       <button id="btnUndoPoint" class="topBtn iconBtn undoLite" onclick="act('undo')" title="Undo point (U)">
@@ -223,7 +224,12 @@
         </div>
       </details>
       <details class="fold" open>
-        <summary id="confirmedSummary">Confirmed Instances</summary>
+        <summary id="confirmedSummary" class="summaryWithAction">
+          <span id="confirmedSummaryLabel">Confirmed Instances</span>
+          <button id="toggleOverlayBtn" class="topBtn iconBtn neutral" type="button" aria-pressed="true" aria-label="Hide annotations" title="Hide annotations">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+          </button>
+        </summary>
         <div class="foldBody">
           <div class="infoCard">
             <div id="instanceList" class="status"></div>
@@ -250,7 +256,8 @@
             <div class="shortcutGrid">
               <div><span class="skKey">Enter</span></div><div id="scConfirm" class="skDesc">Confirm current instance</div>
               <div><span class="skKey">S</span></div><div id="scSave" class="skDesc">Save current image</div>
-              <div><span class="skKey">Space / Right</span></div><div id="scNext" class="skDesc">Next image</div>
+              <div><span class="skKey">Space</span></div><div id="scOverlay" class="skDesc">Toggle original / annotations</div>
+              <div><span class="skKey">Right</span></div><div id="scNext" class="skDesc">Next image</div>
               <div><span class="skKey">Left</span></div><div id="scPrev" class="skDesc">Previous image</div>
               <div><span class="skKey">B</span></div><div id="scBox" class="skDesc">Toggle box mode</div>
               <div><span class="skKey">E</span></div><div id="scBrush" class="skDesc">Toggle edit mask mode</div>
@@ -269,6 +276,3 @@
   <script src="/web/app.js" defer></script>
 </body>
 </html>
-
-
-
