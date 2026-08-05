@@ -16,7 +16,8 @@
 
 - `Enter`: confirm current instance
 - `S`: save current image annotations
-- `Space` / `Right`: next image
+- `Space`: toggle original image / annotation overlay
+- `Right`: next image
 - `Left`: previous image
 - `B`: toggle box mode
 - `E`: toggle edit-mask mode
@@ -35,6 +36,7 @@ Note: shortcuts are customizable from the top-left Settings (gear) panel.
 - `Flag` button: toggle flag for current image
 - `Overview` button: open thumbnail wall and jump to image
 - `Brush` button: switch brush type between Add and Erase
+- Eye button beside `Confirmed Instances`: toggle between the original image and the annotated overlay; this does not delete annotations
 - `Settings` (gear): open shortcut binding dialog
 
 ## Left Panel Settings

@@ -1260,7 +1260,11 @@ class AnnotatorSession:
             self._last_brush_erase = None
             self._brush_stroke_active = False
 
-    def render_frame(self, image_format: Literal["jpg", "png"] = "png") -> bytes:
+    def render_frame(
+        self,
+        image_format: Literal["jpg", "png"] = "png",
+        show_annotations: bool = True,
+    ) -> bytes:
         if self.base_bgr is None or not self.has_images:
             ph = np.zeros((720, 1280, 3), dtype=np.uint8)
             cv2.putText(ph, "Set source path and classes, then click Load", (70, 360), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (220, 220, 220), 2)
@@ -1272,22 +1276,23 @@ class AnnotatorSession:
                 raise RuntimeError("Frame encode failed")
             return enc.tobytes()
         view = self.base_bgr.copy()
-        for inst in self._instances():
-            color = np.zeros_like(view)
-            cb, cg, cr = self._label_color_bgr(inst.label)
-            color[:, :, 0] = cb
-            color[:, :, 1] = cg
-            color[:, :, 2] = cr
-            mm = inst.mask.astype(bool)
-            view[mm] = (0.74 * view[mm] + 0.26 * color[mm]).astype(np.uint8)
-        if self.current_mask is not None:
-            color = np.zeros_like(view)
-            color[:, :, 2] = 255
-            mm = self.current_mask.astype(bool)
-            view[mm] = (0.58 * view[mm] + 0.42 * color[mm]).astype(np.uint8)
-        if self.current_box is not None:
-            x1, y1, x2, y2 = [int(v) for v in self.current_box]
-            cv2.rectangle(view, (x1, y1), (x2, y2), (80, 220, 255), 2, lineType=cv2.LINE_AA)
+        if show_annotations:
+            for inst in self._instances():
+                color = np.zeros_like(view)
+                cb, cg, cr = self._label_color_bgr(inst.label)
+                color[:, :, 0] = cb
+                color[:, :, 1] = cg
+                color[:, :, 2] = cr
+                mm = inst.mask.astype(bool)
+                view[mm] = (0.74 * view[mm] + 0.26 * color[mm]).astype(np.uint8)
+            if self.current_mask is not None:
+                color = np.zeros_like(view)
+                color[:, :, 2] = 255
+                mm = self.current_mask.astype(bool)
+                view[mm] = (0.58 * view[mm] + 0.42 * color[mm]).astype(np.uint8)
+            if self.current_box is not None:
+                x1, y1, x2, y2 = [int(v) for v in self.current_box]
+                cv2.rectangle(view, (x1, y1), (x2, y2), (80, 220, 255), 2, lineType=cv2.LINE_AA)
         if image_format == "png":
             ok, enc = cv2.imencode(".png", view, [int(cv2.IMWRITE_PNG_COMPRESSION), 1])
         else:
@@ -1452,10 +1457,10 @@ def build_app(session: AnnotatorSession) -> FastAPI:
         return Response(content=enc.tobytes(), media_type="image/jpeg")
 
     @app.get("/api/frame")
-    def api_frame(fmt: str = "png") -> Response:
+    def api_frame(fmt: str = "png", show_annotations: bool = True) -> Response:
         fmt_norm = "png" if str(fmt).lower() not in {"jpg", "jpeg"} else "jpg"
         with session.lock:
-            img = session.render_frame(image_format=fmt_norm)
+            img = session.render_frame(image_format=fmt_norm, show_annotations=show_annotations)
         media_type = "image/png" if fmt_norm == "png" else "image/jpeg"
         return Response(content=img, media_type=media_type)
 
@@ -1576,4 +1581,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

@@ -321,6 +321,9 @@
       background:var(--fold-summary-bg);
       user-select:none;
     }
+    .summaryWithAction { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .summaryWithAction .iconBtn { width:28px; height:28px; flex:none; }
+    .summaryWithAction .iconBtn svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.8; }
     .fold > summary::-webkit-details-marker { display:none; }
     .fold[open] > summary { border-bottom-color:var(--fold-open-line); }
     .foldBody { padding:10px; }

@@ -24,6 +24,7 @@ const modePointBtn = document.getElementById('modePointBtn');
 const modeBoxBtn = document.getElementById('modeBoxBtn');
 const modeBrushBtn = document.getElementById('modeBrushBtn');
 const brushTypeBtn = document.getElementById('brushTypeBtn');
+const toggleOverlayBtn = document.getElementById('toggleOverlayBtn');
 const brushRadiusEl = document.getElementById('brushRadius');
 const pVisitedEl = document.getElementById('pVisited');
 const pLabeledEl = document.getElementById('pLabeled');
@@ -68,6 +69,7 @@ let boxEndX = 0.0;
 let boxEndY = 0.0;
 let editMode = false;
 let brushErase = false;
+let showAnnotations = true;
 let dragBrush = false;
 let brushX = null;
 let brushY = null;
@@ -101,7 +103,7 @@ const shortcutSpecs = [
   { id: 'undo', label: 'Undo Point', default: 'U', handler: () => act('undo') },
   { id: 'undo_instance', label: 'Undo Instance', default: 'Backspace', handler: () => act('undo_instance') },
   { id: 'reset', label: 'Reset Prompt', default: 'R', handler: () => act('reset') },
-  { id: 'next', label: 'Next Image (Space)', default: 'Space', handler: () => act('next') },
+  { id: 'toggle_overlay', label: 'Toggle Original / Annotations (Space)', default: 'Space', handler: () => toggleOverlayVisibility() },
   { id: 'next_arrow', label: 'Next Image (Right)', default: 'ArrowRight', handler: () => act('next') },
   { id: 'prev', label: 'Prev Image', default: 'ArrowLeft', handler: () => act('prev') },
   { id: 'class_next', label: 'Class Next', default: 'N', handler: () => act('class_next') },
@@ -255,13 +257,14 @@ function applyI18n() {
   setText('metricLabeled', 'right.labeled');
   setText('metricFlagged', 'right.flagged');
   setText('metricInstances', 'right.instances');
-  setText('confirmedSummary', 'right.confirmed');
+  setText('confirmedSummaryLabel', 'right.confirmed');
+  updateOverlayButton();
   setText('instStatsTitle', 'right.annotation_stats');
   setText('sessionSummary', 'right.session');
   setText('shortcutsSummary', 'right.shortcuts');
   setText('scConfirm', 'shortcuts.confirm');
   setText('scSave', 'shortcuts.save');
-  setText('scNext', 'shortcuts.next');
+  setText('scOverlay', 'shortcuts.overlay');
   setText('scPrev', 'shortcuts.prev');
   setText('scBox', 'shortcuts.box');
   setText('scBrush', 'shortcuts.brush');
@@ -278,6 +281,7 @@ function applyI18n() {
   modePointBtn.textContent = t('mode.point');
   modeBoxBtn.textContent = t('mode.box');
   modeBrushBtn.textContent = t('mode.brush');
+  updateBrushButtons();
 
   btnPrevEl.title = t('tooltip.prev');
   btnNextEl.title = t('tooltip.next');
@@ -662,8 +666,32 @@ function updateModeButtons() {
 
 function updateBrushButtons() {
   if (!brushTypeBtn) return;
-  brushTypeBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M7 14l5-9 5 9"/></svg><span class="lbl">${t('brush.label')}: ${brushErase ? t('brush.erase') : t('brush.add')}</span>`;
+  const modeLabel = t('brush.label');
+  const operationLabel = brushErase ? t('brush.erase') : t('brush.add');
+  brushTypeBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M7 14l5-9 5 9"/></svg><span class="lbl">${modeLabel}: ${operationLabel}</span>`;
+  brushTypeBtn.title = `${modeLabel}: ${operationLabel}`;
+  brushTypeBtn.setAttribute('aria-pressed', brushErase ? 'true' : 'false');
   brushTypeBtn.style.borderColor = brushErase ? themeColor('--ui-warn-btn-line') : themeColor('--ui-primary-btn-line');
+}
+
+function updateOverlayButton() {
+  if (!toggleOverlayBtn) return;
+  const labelKey = showAnnotations ? 'overlay.hide' : 'overlay.show';
+  const label = t(labelKey);
+  toggleOverlayBtn.title = label;
+  toggleOverlayBtn.setAttribute('aria-label', label);
+  toggleOverlayBtn.setAttribute('aria-pressed', showAnnotations ? 'true' : 'false');
+  toggleOverlayBtn.innerHTML = showAnnotations
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.6 6.2A10.8 10.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17.5 17.5 0 0 1-3.2 3.7"/><path d="M6.1 6.1C3.7 7.8 2.5 12 2.5 12s3.5 6 9.5 6c1.1 0 2.1-.2 3-.5"/></svg>';
+}
+
+function toggleOverlayVisibility(event = null) {
+  event?.preventDefault();
+  event?.stopPropagation();
+  showAnnotations = !showAnnotations;
+  updateOverlayButton();
+  void drawFrame();
 }
 
 function clearButtonFocus() {
@@ -704,6 +732,12 @@ function toggleEditMode() {
 function toggleBrushType() {
   brushErase = !brushErase;
   updateBrushButtons();
+}
+
+function handleBrushTypeClick() {
+  setMode('brush');
+  toggleBrushType();
+  clearButtonFocus();
 }
 
 function canvasToImage(e) {
@@ -1014,7 +1048,7 @@ async function drawFrame() {
     clampViewTransform();
     renderCanvas();
   };
-  nextImg.src = `/api/frame?fmt=png&ts=${Date.now()}`;
+  nextImg.src = `/api/frame?fmt=png&show_annotations=${showAnnotations ? 'true' : 'false'}&ts=${Date.now()}`;
 }
 
 async function act(action) {
@@ -1411,9 +1445,12 @@ window.addEventListener('keyup', (e) => {
 if (viewBrightnessEl) viewBrightnessEl.addEventListener('input', applyViewAdjustFromControls);
 if (viewContrastEl) viewContrastEl.addEventListener('input', applyViewAdjustFromControls);
 if (viewSaturateEl) viewSaturateEl.addEventListener('input', applyViewAdjustFromControls);
+if (brushTypeBtn) brushTypeBtn.addEventListener('click', handleBrushTypeClick);
+if (toggleOverlayBtn) toggleOverlayBtn.addEventListener('click', toggleOverlayVisibility);
 
 updateModeButtons();
 updateBrushButtons();
+updateOverlayButton();
 loadViewAdjust();
 syncViewAdjustUI();
 loadShortcuts();
@@ -1450,4 +1487,3 @@ Object.assign(window, {
   setClass,
   startShortcutRecord,
 });
-
