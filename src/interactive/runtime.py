@@ -182,9 +182,23 @@ class AsyncSaveManager:
                     cv2.imwrite(str(task.image_out / f"{task.image_path.stem}_mask_{i}_{ann.category_name}.png"), mask_u8)
 
                 exp = AnnotationExporter(polygon_epsilon_ratio=task.polygon_epsilon_ratio)
-                exp.export_coco(task.annotations, task.image_out / "annotations_coco.json")
-                exp.export_yolo_seg(task.annotations, task.image_out / "labels_yolo_seg", task.image_out / "classes_yolo_seg.txt")
-                exp.export_yolo_bbox(task.annotations, task.image_out / "labels_yolo_bbox", task.image_out / "classes_yolo_bbox.txt")
+                exp.export_coco(
+                    task.annotations,
+                    task.image_out / "annotations_coco.json",
+                    class_names=task.class_list,
+                )
+                exp.export_yolo_seg(
+                    task.annotations,
+                    task.image_out / "labels_yolo_seg",
+                    task.image_out / "classes_yolo_seg.txt",
+                    class_names=task.class_list,
+                )
+                exp.export_yolo_bbox(
+                    task.annotations,
+                    task.image_out / "labels_yolo_bbox",
+                    task.image_out / "classes_yolo_bbox.txt",
+                    class_names=task.class_list,
+                )
                 # Keep a flat, training-ready YOLO-seg dataset in parallel.
                 DatasetPackager(task.image_out.parent / "dataset").package_yolo_seg(
                     image_path=task.image_path,
