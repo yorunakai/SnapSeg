@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from time import time
-from typing import Literal
+from typing import Literal, TypeAlias
 
 import cv2
 import numpy as np
@@ -33,6 +33,8 @@ from src.interactive.dataset_packager import DatasetPackager
 
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+MaskSource: TypeAlias = Literal["box_prompt", "mask_auto", "polygon", "brush"]
+BrushBaseSource: TypeAlias = Literal["box_prompt", "mask_auto", "polygon"]
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -115,6 +117,15 @@ class BoxIn(BaseModel):
     y2: float
 
 
+class PolygonPointIn(BaseModel):
+    x: float
+    y: float
+
+
+class PolygonIn(BaseModel):
+    points: list[PolygonPointIn]
+
+
 class BrushIn(BaseModel):
     x: float
     y: float
@@ -148,7 +159,7 @@ class InstanceRecord:
     label: str
     mask: np.ndarray
     score: float
-    bbox_source: Literal["box_prompt", "mask_auto", "brush"] = "mask_auto"
+    bbox_source: MaskSource = "mask_auto"
     bbox_override: list[float] | None = None
     brush_radius: float | None = None
 
@@ -203,13 +214,13 @@ class AnnotatorSession:
         self.current_box: tuple[float, float, float, float] | None = None
         self.sam_mask: np.ndarray | None = None
         self.current_mask: np.ndarray | None = None
-        self.current_mask_source: Literal["box_prompt", "mask_auto", "brush"] | None = None
+        self.current_mask_source: MaskSource | None = None
         self.current_brush_radius: float | None = None
         self._last_brush_xy: tuple[int, int] | None = None
         self._last_brush_erase: bool | None = None
         self._brush_base_mask: np.ndarray | None = None
-        self._brush_base_source: Literal["box_prompt", "mask_auto"] | None = None
-        self._brush_undo_stack: list[tuple[np.ndarray | None, Literal["box_prompt", "mask_auto", "brush"] | None, float | None]] = []
+        self._brush_base_source: BrushBaseSource | None = None
+        self._brush_undo_stack: list[tuple[np.ndarray | None, MaskSource | None, float | None]] = []
         self._brush_stroke_active = False
         self.embedding_loaded_for: Path | None = None
         self.embedding_status = "idle"
@@ -415,7 +426,7 @@ class AnnotatorSession:
                 except Exception:
                     bbox_override = None
             bbox_source_raw = str(item.get("bbox_source", "mask_auto")).strip().lower()
-            if bbox_source_raw not in {"box_prompt", "mask_auto", "brush"}:
+            if bbox_source_raw not in {"box_prompt", "mask_auto", "polygon", "brush"}:
                 bbox_source_raw = "mask_auto"
             brush_radius = item.get("brush_radius")
             try:
@@ -910,6 +921,46 @@ class AnnotatorSession:
             return False
         return self._run_predict()
 
+    def set_polygon(self, points: list[tuple[float, float]]) -> bool:
+        if not self.has_images or self.base_bgr is None:
+            return False
+        h, w = self.base_bgr.shape[:2]
+        cleaned: list[tuple[int, int]] = []
+        for x_raw, y_raw in points:
+            x = int(max(0, min(w - 1, round(float(x_raw)))))
+            y = int(max(0, min(h - 1, round(float(y_raw)))))
+            if not cleaned or cleaned[-1] != (x, y):
+                cleaned.append((x, y))
+        if len(cleaned) > 1 and cleaned[-1] == cleaned[0]:
+            cleaned.pop()
+        if len(set(cleaned)) < 3:
+            return False
+        contour = np.asarray(cleaned, dtype=np.int32).reshape((-1, 1, 2))
+        if abs(float(cv2.contourArea(contour))) < 1.0:
+            return False
+        target = np.zeros((h, w), dtype=np.uint8)
+        cv2.fillPoly(target, [contour], color=1, lineType=cv2.LINE_8)
+        if not np.any(target):
+            return False
+
+        self.points.clear()
+        self.point_labels.clear()
+        self.current_box = None
+        self.sam_mask = None
+        self.current_mask = target
+        self.current_mask_source = "polygon"
+        self.current_brush_radius = None
+        self._last_brush_xy = None
+        self._last_brush_erase = None
+        self._brush_base_mask = None
+        self._brush_base_source = None
+        self._brush_undo_stack.clear()
+        self._brush_stroke_active = False
+        self.last_score = 1.0
+        self.last_latency_ms = 0.0
+        self._image_state().is_dirty = True
+        return True
+
     def confirm(self) -> bool:
         if not self.has_images:
             return False
@@ -971,7 +1022,7 @@ class AnnotatorSession:
         if self.current_mask_source != "brush":
             self._brush_base_mask = self.current_mask.copy() if self.current_mask is not None else None
             src = self.current_mask_source
-            self._brush_base_source = src if src in {"box_prompt", "mask_auto"} else None
+            self._brush_base_source = src if src in {"box_prompt", "mask_auto", "polygon"} else None
         target = self.current_mask.astype(np.uint8).copy()
         value = 0 if erase else 1
         if self._last_brush_xy is not None and self._last_brush_erase == erase:
@@ -1010,7 +1061,7 @@ class AnnotatorSession:
         if self.current_mask_source != "brush":
             self._brush_base_mask = self.current_mask.copy() if self.current_mask is not None else None
             src = self.current_mask_source
-            self._brush_base_source = src if src in {"box_prompt", "mask_auto"} else None
+            self._brush_base_source = src if src in {"box_prompt", "mask_auto", "polygon"} else None
         target = self.current_mask.astype(np.uint8).copy()
         value = 0 if erase else 1
         cv2.line(target, (x1i, y1i), (x2i, y2i), color=value, thickness=max(1, rr * 2), lineType=cv2.LINE_AA)
@@ -1189,6 +1240,19 @@ class AnnotatorSession:
                 # In box mode, allow undo to clear the latest box prompt.
                 self.current_box = None
                 self._run_predict()
+            elif self.current_mask_source == "polygon":
+                self.current_mask = None
+                self.sam_mask = None
+                self.current_mask_source = None
+                self.current_brush_radius = None
+                self._last_brush_xy = None
+                self._last_brush_erase = None
+                self._brush_base_mask = None
+                self._brush_base_source = None
+                self._brush_undo_stack.clear()
+                self._brush_stroke_active = False
+                self.last_score = 0.0
+                self.last_latency_ms = 0.0
         elif action == "reset":
             self._cancel_scheduled_enqueue()
             self.points.clear()
@@ -1413,11 +1477,18 @@ def build_app(session: AnnotatorSession) -> FastAPI:
         app.mount("/themes", StaticFiles(directory=str(themes_dir)), name="themes")
 
     @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
+    def index() -> HTMLResponse:
         html_path = web_dir / "index.html"
         if not html_path.exists():
             raise HTTPException(status_code=500, detail=f"Missing frontend file: {html_path}")
-        return html_path.read_text(encoding="utf-8")
+        html = html_path.read_text(encoding="utf-8")
+        for asset_name in ("styles.css", "app.js"):
+            asset_path = web_dir / asset_name
+            if not asset_path.exists():
+                raise HTTPException(status_code=500, detail=f"Missing frontend file: {asset_path}")
+            versioned_url = f"/web/{asset_name}?v={asset_path.stat().st_mtime_ns}"
+            html = html.replace(f"/web/{asset_name}", versioned_url)
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/state")
     def api_state() -> JSONResponse:
@@ -1475,6 +1546,18 @@ def build_app(session: AnnotatorSession) -> FastAPI:
     def api_box(data: BoxIn) -> JSONResponse:
         with session.lock:
             session.set_box(float(data.x1), float(data.y1), float(data.x2), float(data.y2))
+            out = session.state()
+        return JSONResponse(out)
+
+    @app.post("/api/polygon")
+    def api_polygon(data: PolygonIn) -> JSONResponse:
+        points = [(float(point.x), float(point.y)) for point in data.points]
+        with session.lock:
+            if not session.set_polygon(points):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Polygon must contain at least three non-collinear points.",
+                )
             out = session.state()
         return JSONResponse(out)
 

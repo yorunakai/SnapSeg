@@ -22,6 +22,7 @@ const instanceListEl = document.getElementById('instanceList');
 const instanceStatsEl = document.getElementById('instanceStats');
 const modePointBtn = document.getElementById('modePointBtn');
 const modeBoxBtn = document.getElementById('modeBoxBtn');
+const modePolygonBtn = document.getElementById('modePolygonBtn');
 const modeBrushBtn = document.getElementById('modeBrushBtn');
 const brushTypeBtn = document.getElementById('brushTypeBtn');
 const toggleOverlayBtn = document.getElementById('toggleOverlayBtn');
@@ -67,6 +68,10 @@ let boxStartX = 0.0;
 let boxStartY = 0.0;
 let boxEndX = 0.0;
 let boxEndY = 0.0;
+let polygonMode = false;
+let polygonPoints = [];
+let polygonHover = null;
+const POLYGON_CLOSE_RADIUS_PX = 10;
 let editMode = false;
 let brushErase = false;
 let showAnnotations = true;
@@ -111,6 +116,7 @@ const shortcutSpecs = [
   { id: 'toggle_flag', label: 'Toggle Flag', default: 'F', handler: () => act('toggle_flag') },
   { id: 'toggle_edit', label: 'Toggle Brush Mode', default: 'E', handler: () => toggleEditMode() },
   { id: 'toggle_box', label: 'Toggle Box Mode', default: 'B', handler: () => toggleBoxMode() },
+  { id: 'toggle_polygon', label: 'Toggle Polygon Mode', default: 'G', handler: () => togglePolygonMode() },
   { id: 'revert_mask', label: 'Revert Brush Edit', default: 'T', handler: () => act('revert_mask') },
   { id: 'zoom_in', label: 'Zoom In', default: '+', handler: () => zoomIn() },
   { id: 'zoom_out', label: 'Zoom Out', default: '-', handler: () => zoomOut() },
@@ -267,6 +273,7 @@ function applyI18n() {
   setText('scOverlay', 'shortcuts.overlay');
   setText('scPrev', 'shortcuts.prev');
   setText('scBox', 'shortcuts.box');
+  setText('scPolygon', 'shortcuts.polygon');
   setText('scBrush', 'shortcuts.brush');
   setText('scFlag', 'shortcuts.flag');
   setText('scUndoInst', 'shortcuts.undo_instance');
@@ -280,6 +287,7 @@ function applyI18n() {
   gotoEl.placeholder = t('top.goto_index');
   modePointBtn.textContent = t('mode.point');
   modeBoxBtn.textContent = t('mode.box');
+  modePolygonBtn.textContent = t('mode.polygon');
   modeBrushBtn.textContent = t('mode.brush');
   updateBrushButtons();
 
@@ -301,6 +309,7 @@ function applyI18n() {
   document.querySelector('[onclick="act(\'class_next\')"]').title = t('tooltip.class_next');
   modePointBtn.title = t('tooltip.mode_point');
   modeBoxBtn.title = t('tooltip.mode_box');
+  modePolygonBtn.title = t('tooltip.mode_polygon');
   modeBrushBtn.title = t('tooltip.mode_brush');
   if (themeSelectEl) themeSelectEl.value = document.documentElement.getAttribute('data-theme') || DEFAULT_THEME;
   renderShortcutTable();
@@ -504,10 +513,11 @@ function updateTopActionAvailability() {
   const hasBox = Boolean(state.has_box_prompt);
   const instances = Number(state.instances || 0);
   const hasMask = Boolean(state.has_mask);
+  const hasPolygonDraft = polygonPoints.length > 0;
 
   if (btnPrevEl) btnPrevEl.disabled = !(idx > 1);
   if (btnNextEl) btnNextEl.disabled = !(idx >= 1 && idx < total);
-  if (btnUndoPointEl) btnUndoPointEl.disabled = !((points > 0) || hasBox || hasMask);
+  if (btnUndoPointEl) btnUndoPointEl.disabled = !((points > 0) || hasBox || hasMask || hasPolygonDraft);
   if (btnUndoInstEl) btnUndoInstEl.disabled = !(instances > 0);
   if (btnConfirmEl) btnConfirmEl.disabled = !hasMask;
   // Save only after at least one confirmed instance exists.
@@ -655,13 +665,16 @@ function zoomOut() {
 }
 
 function updateModeButtons() {
-  const mode = boxMode ? 'box' : (editMode ? 'brush' : 'point');
-  modePointBtn.classList.toggle('active', mode === 'point');
-  modeBoxBtn.classList.toggle('active', mode === 'box');
-  modeBrushBtn.classList.toggle('active', mode === 'brush');
-  modePointBtn.classList.toggle('pb', mode === 'point');
-  modeBoxBtn.classList.toggle('pb', mode === 'box');
-  modeBrushBtn.classList.toggle('br', mode === 'brush');
+  const mode = polygonMode ? 'polygon' : (boxMode ? 'box' : (editMode ? 'brush' : 'point'));
+  for (const [button, name, styleClass] of [
+    [modePointBtn, 'point', 'pb'],
+    [modeBoxBtn, 'box', 'pb'],
+    [modePolygonBtn, 'polygon', 'pg'],
+    [modeBrushBtn, 'brush', 'br'],
+  ]) {
+    button.classList.toggle('active', mode === name);
+    button.classList.toggle(styleClass, mode === name);
+  }
 }
 
 function updateBrushButtons() {
@@ -701,17 +714,18 @@ function clearButtonFocus() {
   }
 }
 
+function clearPolygonDraft(render = true) {
+  polygonPoints = [];
+  polygonHover = null;
+  updateTopActionAvailability();
+  if (render) renderCanvas();
+}
+
 function setMode(mode) {
-  if (mode === 'box') {
-    boxMode = true;
-    editMode = false;
-  } else if (mode === 'brush') {
-    boxMode = false;
-    editMode = true;
-  } else {
-    boxMode = false;
-    editMode = false;
-  }
+  if (polygonMode && mode !== 'polygon' && polygonPoints.length) clearPolygonDraft(false);
+  polygonMode = mode === 'polygon';
+  boxMode = mode === 'box';
+  editMode = mode === 'brush';
   dragBox = false;
   dragBrush = false;
   updateModeButtons();
@@ -722,6 +736,11 @@ function setMode(mode) {
 function toggleBoxMode() {
   if (boxMode) setMode('point');
   else setMode('box');
+}
+
+function togglePolygonMode() {
+  if (polygonMode) setMode('point');
+  else setMode('polygon');
 }
 
 function toggleEditMode() {
@@ -749,6 +768,72 @@ function canvasToImage(e) {
   const x = Math.max(0, Math.min(state.width - 1, imgX));
   const y = Math.max(0, Math.min(state.height - 1, imgY));
   return { x, y };
+}
+
+function canvasCssScale() {
+  const rect = cv.getBoundingClientRect();
+  if (cv.width <= 0 || cv.height <= 0 || rect.width <= 0 || rect.height <= 0) return 1;
+  return Math.max(0.01, Math.min(rect.width / cv.width, rect.height / cv.height));
+}
+
+function renderPolygonVertex(point, scale) {
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 3.2 / scale, 0, Math.PI * 2);
+  ctx.fillStyle = themeColor('--canvas-polygon-vertex-fill');
+  ctx.fill();
+  ctx.lineWidth = 1.4 / scale;
+  ctx.strokeStyle = themeColor('--canvas-polygon-vertex-line');
+  ctx.stroke();
+}
+
+function renderPolygonCloseTarget(point, scale, hovered) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, (hovered ? 8.5 : 7.2) / scale, 0, Math.PI * 2);
+  ctx.globalAlpha = hovered ? 1 : 0.78;
+  ctx.lineWidth = (hovered ? 2.2 : 1.5) / scale;
+  ctx.strokeStyle = themeColor('--canvas-polygon-stroke');
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 4.2 / scale, 0, Math.PI * 2);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = themeColor('--canvas-polygon-vertex-fill');
+  ctx.fill();
+  ctx.lineWidth = 1.4 / scale;
+  ctx.strokeStyle = themeColor('--canvas-polygon-vertex-line');
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 1.5 / scale, 0, Math.PI * 2);
+  ctx.fillStyle = themeColor('--canvas-polygon-stroke');
+  ctx.fill();
+  ctx.restore();
+}
+
+function renderPolygonDraft() {
+  if (!polygonMode || polygonPoints.length === 0) return;
+  const scale = Math.max(0.01, viewScale * canvasCssScale());
+  ctx.save();
+  ctx.setTransform(viewScale, 0, 0, viewScale, viewTx, viewTy);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 1.7 / scale;
+  ctx.strokeStyle = themeColor('--canvas-polygon-stroke');
+  ctx.fillStyle = themeColor('--canvas-polygon-fill');
+  ctx.beginPath();
+  ctx.moveTo(polygonPoints[0].x, polygonPoints[0].y);
+  for (const point of polygonPoints.slice(1)) ctx.lineTo(point.x, point.y);
+  if (polygonHover) ctx.lineTo(polygonHover.x, polygonHover.y);
+  if (polygonPoints.length >= 3) ctx.fill();
+  ctx.stroke();
+
+  for (const point of polygonPoints.slice(1)) renderPolygonVertex(point, scale);
+  const closeTargetHovered = polygonPoints.length >= 3
+    && polygonHover !== null
+    && isNearFirstPolygonVertex(polygonHover);
+  renderPolygonCloseTarget(polygonPoints[0], scale, closeTargetHovered);
+  ctx.restore();
 }
 
 function renderCanvas() {
@@ -815,6 +900,7 @@ function renderCanvas() {
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
+  renderPolygonDraft();
 }
 
 function renderInstanceList() {
@@ -960,7 +1046,9 @@ async function getState() {
   updateTopActionAvailability();
   renderClassTags();
   const activeClass = (state.class_list && state.class_list.length > 0) ? state.class_list[state.class_idx] : '-';
-  const promptMode = boxMode ? t('mode.box') : (editMode ? t('mode.brush') : t('mode.point'));
+  const promptMode = polygonMode
+    ? t('mode.polygon')
+    : (boxMode ? t('mode.box') : (editMode ? t('mode.brush') : t('mode.point')));
   const modelSource = state.model_source || t('state.unknown');
   const modelStatus = state.model_status || t('state.idle');
   const rows = [
@@ -1032,7 +1120,10 @@ async function drawFrame() {
     return;
   }
   const imageChanged = currentImageName !== state.image_name;
-  if (imageChanged) currentImageName = state.image_name;
+  if (imageChanged) {
+    currentImageName = state.image_name;
+    clearPolygonDraft(false);
+  }
   const nextImg = new Image();
   nextImg.onload = () => {
     cv.width = state.width;
@@ -1053,6 +1144,16 @@ async function drawFrame() {
 
 async function act(action) {
   if (!state || !state.ready) return;
+  if (action === 'undo' && undoPolygonVertex()) return;
+  if (action === 'reset' && polygonPoints.length) {
+    clearPolygonDraft();
+    return;
+  }
+  if ((action === 'confirm' || action === 'save') && polygonPoints.length) {
+    setStatusMessage(t('polygon.finish_first'));
+    return;
+  }
+  if (action === 'next' || action === 'prev') clearPolygonDraft(false);
   clearButtonFocus();
   await fetch('/api/action', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action})});
   await drawFrame();
@@ -1084,6 +1185,51 @@ async function submitBox(x1, y1, x2, y2) {
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({x1, y1, x2, y2})
   });
+  await drawFrame();
+}
+
+function undoPolygonVertex() {
+  if (!polygonMode || polygonPoints.length === 0) return false;
+  polygonPoints.pop();
+  if (polygonPoints.length === 0) polygonHover = null;
+  updateTopActionAvailability();
+  renderCanvas();
+  return true;
+}
+
+function isNearFirstPolygonVertex(point) {
+  if (polygonPoints.length < 3) return false;
+  const first = polygonPoints[0];
+  return Math.hypot(point.x - first.x, point.y - first.y)
+    <= POLYGON_CLOSE_RADIUS_PX / Math.max(0.01, viewScale * canvasCssScale());
+}
+
+async function submitPolygon(points) {
+  const response = await fetch('/api/polygon', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({points}),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    const message = response.status === 400
+      ? t('polygon.invalid')
+      : t('error.generic', {err: error.detail || t('state.unknown')});
+    setStatusMessage(message);
+    return false;
+  }
+  setStatusMessage('');
+  return true;
+}
+
+async function closePolygon() {
+  if (polygonPoints.length < 3) {
+    setStatusMessage(t('polygon.invalid'));
+    return;
+  }
+  const points = polygonPoints.map(({x, y}) => ({x, y}));
+  if (!await submitPolygon(points)) return;
+  clearPolygonDraft(false);
   await drawFrame();
 }
 
@@ -1165,6 +1311,7 @@ async function gotoImage() {
   clearButtonFocus();
   const idx = Number(gotoEl.value);
   if (!Number.isFinite(idx)) return;
+  clearPolygonDraft(false);
   await fetch('/api/action', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -1178,6 +1325,7 @@ async function jumpToImage(idx) {
   clearButtonFocus();
   const n = Number(idx);
   if (!Number.isFinite(n)) return;
+  clearPolygonDraft(false);
   await fetch('/api/action', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -1204,6 +1352,7 @@ async function applyConfig() {
     return;
   }
   showLoading(t('loading.source'));
+  clearPolygonDraft(false);
   const res = await fetch('/api/config', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -1265,6 +1414,19 @@ cv.addEventListener('mousedown', async (e) => {
     cv.style.cursor = 'grabbing';
     return;
   }
+  if (polygonMode) {
+    if (e.button !== 0) return;
+    const point = canvasToImage(e);
+    if ((e.detail >= 2 && polygonPoints.length >= 3) || isNearFirstPolygonVertex(point)) {
+      await closePolygon();
+    } else {
+      polygonPoints.push(point);
+      polygonHover = point;
+      updateTopActionAvailability();
+      renderCanvas();
+    }
+    return;
+  }
   if (editMode && (e.button === 0 || e.button === 2)) {
     const p = canvasToImage(e);
     brushX = p.x;
@@ -1311,6 +1473,7 @@ cv.addEventListener('mousemove', async (e) => {
     const p = canvasToImage(e);
     brushX = p.x;
     brushY = p.y;
+    if (polygonMode && polygonPoints.length) polygonHover = p;
   }
   if (dragPan) {
     const dx = (e.clientX - panLastX) * (cv.width / cv.getBoundingClientRect().width);
@@ -1337,6 +1500,9 @@ cv.addEventListener('mousemove', async (e) => {
     return;
   }
   if (editMode) {
+    renderCanvas();
+  }
+  if (polygonMode && polygonPoints.length) {
     renderCanvas();
   }
 });
@@ -1408,6 +1574,11 @@ window.addEventListener('keydown', async (e) => {
     renderCanvas();
     return;
   }
+  if (e.key === 'Escape' && polygonPoints.length) {
+    e.preventDefault();
+    clearPolygonDraft();
+    return;
+  }
   const tag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : "";
   const isTypingContext = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   if (isTypingContext) return;
@@ -1447,6 +1618,10 @@ if (viewContrastEl) viewContrastEl.addEventListener('input', applyViewAdjustFrom
 if (viewSaturateEl) viewSaturateEl.addEventListener('input', applyViewAdjustFromControls);
 if (brushTypeBtn) brushTypeBtn.addEventListener('click', handleBrushTypeClick);
 if (toggleOverlayBtn) toggleOverlayBtn.addEventListener('click', toggleOverlayVisibility);
+modePointBtn.addEventListener('click', () => setMode('point'));
+modeBoxBtn.addEventListener('click', () => setMode('box'));
+modePolygonBtn.addEventListener('click', () => setMode('polygon'));
+modeBrushBtn.addEventListener('click', () => setMode('brush'));
 
 updateModeButtons();
 updateBrushButtons();

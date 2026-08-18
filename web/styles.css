@@ -52,6 +52,8 @@
       --mode-text:#cddbee;
       --mode-active-pb-bg:#162a44;
       --mode-active-pb-text:#4a9eff;
+      --mode-active-polygon-bg:#3a2518;
+      --mode-active-polygon-text:#ffad66;
       --mode-active-br-bg:#2a1f44;
       --mode-active-br-text:#9b7fe8;
 
@@ -131,6 +133,10 @@
       --canvas-brush-add:#4fbf84;
       --canvas-brush-erase:#ff9f40;
       --canvas-instance-dot:#ff875f;
+      --canvas-polygon-stroke:#ff8a4c;
+      --canvas-polygon-fill:rgba(255,80,40,0.16);
+      --canvas-polygon-vertex-fill:#fff4e8;
+      --canvas-polygon-vertex-line:#ff6f3c;
     }
     html[data-theme-ready="0"] body { visibility: hidden; }
     html, body { height:100%; }
@@ -272,6 +278,7 @@
     }
     .modeSeg .modeBtn:last-child { border-right:none; }
     .modeSeg .modeBtn.active.pb { background:var(--mode-active-pb-bg); color:var(--mode-active-pb-text); }
+    .modeSeg .modeBtn.active.pg { background:var(--mode-active-polygon-bg); color:var(--mode-active-polygon-text); }
     .modeSeg .modeBtn.active.br { background:var(--mode-active-br-bg); color:var(--mode-active-br-text); }
     .topInput {
       height:32px;

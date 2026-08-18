@@ -27,7 +27,7 @@
 ## Why SnapSeg
 
 - **Point-and-click segmentation** - positive/negative prompts with real-time mask preview
-- **Two annotation paths** - use bbox prompt for fast object capture, or brush-only editing for tiny defects
+- **Flexible annotation paths** - use point/box SAM prompts, manual polygons, or brush-only editing
 - **Built for speed** - embedding cache + next-image prefetch keeps interaction responsive
 - **Multi-instance, multi-class** - annotate complex scenes in one web session
 - **Ready to train** - export directly to COCO JSON or YOLO segmentation format
@@ -61,6 +61,15 @@ python main.py --checkpoint-dir "C:\path\to\Model Checkpoints"
 2. Set class names (comma-separated)
 3. Click **Load Source**
 4. Left-click include, right-click exclude, `Enter` confirm, `S` save
+
+### Polygon Mode
+
+- Press `G` to toggle Polygon and Point modes
+- Select **Polygon**, then left-click around the object to add vertices
+- Click the first vertex or double-click the last vertex to close the shape
+- `U` / `Ctrl+Z` removes the last open vertex; after closure, `U` discards the pending Polygon before confirmation; `Esc` cancels the open polygon
+- Closing creates a red current-mask preview. Press `Enter` to confirm without writing the final export bundle, or `S` to confirm when needed and save
+- Switch to Brush after closing if the polygon edge needs refinement
 
 ### Brush Edit Mode
 
@@ -152,6 +161,3 @@ SAM implementations, model checkpoints, and external model hosting (for example,
 
 MIT applies to the SnapSeg source code in this repository.  
 Third-party dependencies and model assets are subject to their own licenses and terms. See [LICENSE](LICENSE).
-
-
-
