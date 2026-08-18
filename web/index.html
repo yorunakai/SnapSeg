@@ -102,9 +102,10 @@
     </div>
     <div class="topZone topCenter">
       <div class="modeSeg" role="group" aria-label="Mode">
-        <button id="modePointBtn" class="modeBtn" onclick="setMode('point')" title="Point mode">Point</button>
-        <button id="modeBoxBtn" class="modeBtn" onclick="setMode('box')" title="Box mode (B)">Box</button>
-        <button id="modeBrushBtn" class="modeBtn" onclick="setMode('brush')" title="Brush mode (E)">Brush</button>
+        <button id="modePointBtn" class="modeBtn" title="Point mode">Point</button>
+        <button id="modeBoxBtn" class="modeBtn" title="Box mode (B)">Box</button>
+        <button id="modePolygonBtn" class="modeBtn" title="Polygon mode">Polygon</button>
+        <button id="modeBrushBtn" class="modeBtn" title="Brush mode (E)">Brush</button>
       </div>
       <button id="brushTypeBtn" class="topBtn textBtn neutral" type="button" title="Brush: Add" aria-pressed="false"></button>
     </div>
@@ -260,6 +261,7 @@
               <div><span class="skKey">Right</span></div><div id="scNext" class="skDesc">Next image</div>
               <div><span class="skKey">Left</span></div><div id="scPrev" class="skDesc">Previous image</div>
               <div><span class="skKey">B</span></div><div id="scBox" class="skDesc">Toggle box mode</div>
+              <div><span class="skKey">G</span></div><div id="scPolygon" class="skDesc">Toggle polygon mode</div>
               <div><span class="skKey">E</span></div><div id="scBrush" class="skDesc">Toggle edit mask mode</div>
               <div><span class="skKey">Flag button</span></div><div id="scFlag" class="skDesc">Toggle flag</div>
               <div><span class="skKey">Backspace</span></div><div id="scUndoInst" class="skDesc">Undo last instance</div>

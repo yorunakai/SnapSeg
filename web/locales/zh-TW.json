@@ -81,6 +81,7 @@
   "shortcuts.overlay": "切換原圖／標註",
   "shortcuts.prev": "上一張圖片",
   "shortcuts.box": "切換框選模式",
+  "shortcuts.polygon": "切換多邊形模式",
   "shortcuts.brush": "切換筆刷修邊模式",
   "shortcuts.flag": "切換標記",
   "shortcuts.undo_instance": "復原上一個實例",
@@ -91,7 +92,12 @@
 
   "mode.point": "點選",
   "mode.box": "框選",
+  "mode.polygon": "多邊形",
   "mode.brush": "筆刷",
+
+  "polygon.hint": "多邊形・點選頂點・點第一點／雙擊閉合・Esc 取消",
+  "polygon.invalid": "多邊形至少需要三個不共線的點。",
+  "polygon.finish_first": "請先閉合或取消尚未完成的多邊形。",
 
   "tooltip.prev": "上一張（Left）",
   "tooltip.next": "下一張（Right）",
@@ -111,6 +117,7 @@
   "tooltip.class_next": "下一類別（N）",
   "tooltip.mode_point": "點選模式",
   "tooltip.mode_box": "框選模式（B）",
+  "tooltip.mode_polygon": "多邊形模式：逐點點選，點第一點或雙擊即可閉合",
   "tooltip.mode_brush": "筆刷模式（E）",
 
   "loading.default": "載入中...",
@@ -192,6 +199,7 @@
   "shortcut_label.toggle_flag": "切換標記",
   "shortcut_label.toggle_edit": "切換筆刷模式",
   "shortcut_label.toggle_box": "切換框選模式",
+  "shortcut_label.toggle_polygon": "切換多邊形模式",
   "shortcut_label.revert_mask": "還原筆刷編修",
   "shortcut_label.zoom_in": "放大",
   "shortcut_label.zoom_out": "縮小",

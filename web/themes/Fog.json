@@ -33,6 +33,8 @@
   "--mode-text": "#314355",
   "--mode-active-pb-bg": "#cddff5",
   "--mode-active-pb-text": "#1f5f9c",
+  "--mode-active-polygon-bg": "#f5dfcf",
+  "--mode-active-polygon-text": "#9c4f1f",
   "--mode-active-br-bg": "#ddd4f3",
   "--mode-active-br-text": "#5f4494",
   "--fold-line": "rgba(0,0,0,0.10)",
@@ -105,5 +107,9 @@
   "--canvas-welcome-grad-2": "#e3eaf3",
   "--canvas-welcome-title": "#1f3042",
   "--canvas-welcome-text": "#5f7389",
-  "--canvas-welcome-stroke": "#9eb1c4"
+  "--canvas-welcome-stroke": "#9eb1c4",
+  "--canvas-polygon-stroke": "#d96b32",
+  "--canvas-polygon-fill": "rgba(217,107,50,0.14)",
+  "--canvas-polygon-vertex-fill": "#ffffff",
+  "--canvas-polygon-vertex-line": "#bd5727"
 }

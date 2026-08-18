@@ -81,6 +81,7 @@
   "shortcuts.overlay": "Toggle original / annotations",
   "shortcuts.prev": "Previous image",
   "shortcuts.box": "Toggle box mode",
+  "shortcuts.polygon": "Toggle polygon mode",
   "shortcuts.brush": "Toggle edit mask mode",
   "shortcuts.flag": "Toggle flag",
   "shortcuts.undo_instance": "Undo last instance",
@@ -91,7 +92,12 @@
 
   "mode.point": "Point",
   "mode.box": "Box",
+  "mode.polygon": "Polygon",
   "mode.brush": "Brush",
+
+  "polygon.hint": "Polygon · Click vertices · First point/double-click to close · Esc to cancel",
+  "polygon.invalid": "Polygon needs at least three non-collinear points.",
+  "polygon.finish_first": "Close or cancel the unfinished polygon first.",
 
   "tooltip.prev": "Previous (Left)",
   "tooltip.next": "Next (Right)",
@@ -111,6 +117,7 @@
   "tooltip.class_next": "Next Class (N)",
   "tooltip.mode_point": "Point mode",
   "tooltip.mode_box": "Box mode (B)",
+  "tooltip.mode_polygon": "Polygon mode: click vertices, click the first point or double-click to close",
   "tooltip.mode_brush": "Brush mode (E)",
 
   "loading.default": "Loading...",
@@ -192,6 +199,7 @@
   "shortcut_label.toggle_flag": "Toggle Flag",
   "shortcut_label.toggle_edit": "Toggle Brush Mode",
   "shortcut_label.toggle_box": "Toggle Box Mode",
+  "shortcut_label.toggle_polygon": "Toggle Polygon Mode",
   "shortcut_label.revert_mask": "Revert Brush Edit",
   "shortcut_label.zoom_in": "Zoom In",
   "shortcut_label.zoom_out": "Zoom Out",

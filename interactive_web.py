@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from time import time
-from typing import Literal
+from typing import Literal, TypeAlias
 
 import cv2
 import numpy as np
@@ -33,6 +33,8 @@ from src.interactive.dataset_packager import DatasetPackager
 
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+MaskSource: TypeAlias = Literal["box_prompt", "mask_auto", "polygon", "brush"]
+BrushBaseSource: TypeAlias = Literal["box_prompt", "mask_auto", "polygon"]
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -115,6 +117,15 @@ class BoxIn(BaseModel):
     y2: float
 
 
+class PolygonPointIn(BaseModel):
+    x: float
+    y: float
+
+
+class PolygonIn(BaseModel):
+    points: list[PolygonPointIn]
+
+
 class BrushIn(BaseModel):
     x: float
     y: float
@@ -148,7 +159,7 @@ class InstanceRecord:
     label: str
     mask: np.ndarray
     score: float
-    bbox_source: Literal["box_prompt", "mask_auto", "brush"] = "mask_auto"
+    bbox_source: MaskSource = "mask_auto"
     bbox_override: list[float] | None = None
     brush_radius: float | None = None
 
@@ -203,13 +214,13 @@ class AnnotatorSession:
         self.current_box: tuple[float, float, float, float] | None = None
         self.sam_mask: np.ndarray | None = None
         self.current_mask: np.ndarray | None = None
-        self.current_mask_source: Literal["box_prompt", "mask_auto", "brush"] | None = None
+        self.current_mask_source: MaskSource | None = None
         self.current_brush_radius: float | None = None
         self._last_brush_xy: tuple[int, int] | None = None
         self._last_brush_erase: bool | None = None
         self._brush_base_mask: np.ndarray | None = None
-        self._brush_base_source: Literal["box_prompt", "mask_auto"] | None = None
-        self._brush_undo_stack: list[tuple[np.ndarray | None, Literal["box_prompt", "mask_auto", "brush"] | None, float | None]] = []
+        self._brush_base_source: BrushBaseSource | None = None
+        self._brush_undo_stack: list[tuple[np.ndarray | None, MaskSource | None, float | None]] = []
         self._brush_stroke_active = False
         self.embedding_loaded_for: Path | None = None
         self.embedding_status = "idle"
@@ -266,6 +277,170 @@ class AnnotatorSession:
         x1, y1 = float(xs.min()), float(ys.min())
         x2, y2 = float(xs.max()), float(ys.max())
         return [x1, y1, x2 - x1 + 1.0, y2 - y1 + 1.0]
+
+    @staticmethod
+    def _pick_instance_tag_rect(
+        mask: np.ndarray,
+        occupied_mask: np.ndarray,
+        tag_width: int,
+        tag_height: int,
+        reserved_rects: list[tuple[int, int, int, int]],
+        gap: int = 4,
+    ) -> tuple[int, int, int, int] | None:
+        mask_bool = np.asarray(mask) > 0
+        occupied_bool = np.asarray(occupied_mask) > 0
+        if mask_bool.ndim != 2 or occupied_bool.shape != mask_bool.shape:
+            raise ValueError("Mask and occupied mask must be matching 2D arrays.")
+
+        ys, xs = np.where(mask_bool)
+        if len(xs) == 0 or len(ys) == 0:
+            return None
+
+        image_height, image_width = mask_bool.shape
+        rect_width = max(1, min(int(tag_width), image_width))
+        rect_height = max(1, min(int(tag_height), image_height))
+        gap_px = max(0, int(gap))
+        mask_x1, mask_x2 = int(xs.min()), int(xs.max())
+        mask_y1, mask_y2 = int(ys.min()), int(ys.max())
+        mask_cx = (mask_x1 + mask_x2) // 2
+        mask_cy = (mask_y1 + mask_y2) // 2
+
+        raw_candidates = [
+            (mask_cx - rect_width // 2, mask_y1 - rect_height - gap_px),
+            (mask_cx - rect_width // 2, mask_y2 + 1 + gap_px),
+            (mask_x1 - rect_width - gap_px, mask_cy - rect_height // 2),
+            (mask_x2 + 1 + gap_px, mask_cy - rect_height // 2),
+            (mask_x1 - rect_width - gap_px, mask_y1 - rect_height - gap_px),
+            (mask_x2 + 1 + gap_px, mask_y1 - rect_height - gap_px),
+            (mask_x1 - rect_width - gap_px, mask_y2 + 1 + gap_px),
+            (mask_x2 + 1 + gap_px, mask_y2 + 1 + gap_px),
+        ]
+
+        max_x = image_width - rect_width
+        max_y = image_height - rect_height
+        candidates: list[tuple[int, int, int, int]] = []
+        for raw_x, raw_y in raw_candidates:
+            x1 = max(0, min(max_x, int(raw_x)))
+            y1 = max(0, min(max_y, int(raw_y)))
+            rect = (x1, y1, x1 + rect_width, y1 + rect_height)
+            if rect not in candidates:
+                candidates.append(rect)
+
+        def overlap_area(
+            first: tuple[int, int, int, int],
+            second: tuple[int, int, int, int],
+        ) -> int:
+            left = max(first[0], second[0])
+            top = max(first[1], second[1])
+            right = min(first[2], second[2])
+            bottom = min(first[3], second[3])
+            return max(0, right - left) * max(0, bottom - top)
+
+        def candidate_score(rect: tuple[int, int, int, int]) -> tuple[int, int, int]:
+            x1, y1, x2, y2 = rect
+            annotation_overlap = int(np.count_nonzero(occupied_bool[y1:y2, x1:x2]))
+            tag_overlap = sum(overlap_area(rect, other) for other in reserved_rects)
+            rect_cx = (x1 + x2) // 2
+            rect_cy = (y1 + y2) // 2
+            distance_sq = (rect_cx - mask_cx) ** 2 + (rect_cy - mask_cy) ** 2
+            return annotation_overlap + tag_overlap, tag_overlap, distance_sq
+
+        return min(candidates, key=candidate_score) if candidates else None
+
+    @staticmethod
+    def _draw_instance_number_tags(
+        view: np.ndarray,
+        instances: list[InstanceRecord],
+        current_mask: np.ndarray | None = None,
+    ) -> None:
+        image_height, image_width = view.shape[:2]
+        occupied_mask = np.zeros((image_height, image_width), dtype=bool)
+        valid_instance_ids: set[int] = set()
+        for instance in instances:
+            instance_mask = np.asarray(instance.mask) > 0
+            if instance_mask.shape != occupied_mask.shape or not instance_mask.any():
+                continue
+            occupied_mask |= instance_mask
+            valid_instance_ids.add(id(instance))
+
+        if current_mask is not None:
+            current_mask_bool = np.asarray(current_mask) > 0
+            if current_mask_bool.shape == occupied_mask.shape:
+                occupied_mask |= current_mask_bool
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.45
+        font_thickness = 1
+        horizontal_padding = 4
+        vertical_padding = 3
+        reserved_rects: list[tuple[int, int, int, int]] = []
+
+        for index, instance in enumerate(instances, start=1):
+            if id(instance) not in valid_instance_ids:
+                continue
+            text = str(index)
+            (text_width, text_height), _ = cv2.getTextSize(
+                text,
+                font,
+                font_scale,
+                font_thickness,
+            )
+            tag_width = max(16, text_width + horizontal_padding * 2)
+            tag_height = max(16, text_height + vertical_padding * 2)
+            rect = AnnotatorSession._pick_instance_tag_rect(
+                mask=instance.mask,
+                occupied_mask=occupied_mask,
+                tag_width=tag_width,
+                tag_height=tag_height,
+                reserved_rects=reserved_rects,
+            )
+            if rect is None:
+                continue
+
+            x1, y1, x2, y2 = rect
+            roi = view[y1:y2, x1:x2]
+            rounded_mask = np.zeros((tag_height, tag_width), dtype=np.uint8)
+            radius = min(3, tag_width // 2, tag_height // 2)
+            cv2.rectangle(
+                rounded_mask,
+                (radius, 0),
+                (tag_width - radius - 1, tag_height - 1),
+                255,
+                thickness=-1,
+            )
+            cv2.rectangle(
+                rounded_mask,
+                (0, radius),
+                (tag_width - 1, tag_height - radius - 1),
+                255,
+                thickness=-1,
+            )
+            for center in (
+                (radius, radius),
+                (tag_width - radius - 1, radius),
+                (radius, tag_height - radius - 1),
+                (tag_width - radius - 1, tag_height - radius - 1),
+            ):
+                cv2.circle(rounded_mask, center, radius, 255, thickness=-1)
+
+            alpha = (rounded_mask.astype(np.float32) / 255.0 * 0.78)[:, :, None]
+            tag_color = np.empty_like(roi)
+            tag_color[:, :] = (48, 36, 24)
+            roi[:] = (roi.astype(np.float32) * (1.0 - alpha) + tag_color * alpha).astype(np.uint8)
+
+            text_x = x1 + max(0, (tag_width - text_width) // 2)
+            text_y = y1 + max(text_height, (tag_height + text_height) // 2)
+            cv2.putText(
+                view,
+                text,
+                (text_x, text_y),
+                font,
+                font_scale,
+                (245, 245, 245),
+                font_thickness,
+                lineType=cv2.LINE_AA,
+            )
+            reserved_rects.append(rect)
 
     @staticmethod
     def _box_xyxy_to_xywh(box_xyxy: tuple[float, float, float, float] | None) -> list[float] | None:
@@ -415,7 +590,7 @@ class AnnotatorSession:
                 except Exception:
                     bbox_override = None
             bbox_source_raw = str(item.get("bbox_source", "mask_auto")).strip().lower()
-            if bbox_source_raw not in {"box_prompt", "mask_auto", "brush"}:
+            if bbox_source_raw not in {"box_prompt", "mask_auto", "polygon", "brush"}:
                 bbox_source_raw = "mask_auto"
             brush_radius = item.get("brush_radius")
             try:
@@ -910,6 +1085,46 @@ class AnnotatorSession:
             return False
         return self._run_predict()
 
+    def set_polygon(self, points: list[tuple[float, float]]) -> bool:
+        if not self.has_images or self.base_bgr is None:
+            return False
+        h, w = self.base_bgr.shape[:2]
+        cleaned: list[tuple[int, int]] = []
+        for x_raw, y_raw in points:
+            x = int(max(0, min(w - 1, round(float(x_raw)))))
+            y = int(max(0, min(h - 1, round(float(y_raw)))))
+            if not cleaned or cleaned[-1] != (x, y):
+                cleaned.append((x, y))
+        if len(cleaned) > 1 and cleaned[-1] == cleaned[0]:
+            cleaned.pop()
+        if len(set(cleaned)) < 3:
+            return False
+        contour = np.asarray(cleaned, dtype=np.int32).reshape((-1, 1, 2))
+        if abs(float(cv2.contourArea(contour))) < 1.0:
+            return False
+        target = np.zeros((h, w), dtype=np.uint8)
+        cv2.fillPoly(target, [contour], color=1, lineType=cv2.LINE_8)
+        if not np.any(target):
+            return False
+
+        self.points.clear()
+        self.point_labels.clear()
+        self.current_box = None
+        self.sam_mask = None
+        self.current_mask = target
+        self.current_mask_source = "polygon"
+        self.current_brush_radius = None
+        self._last_brush_xy = None
+        self._last_brush_erase = None
+        self._brush_base_mask = None
+        self._brush_base_source = None
+        self._brush_undo_stack.clear()
+        self._brush_stroke_active = False
+        self.last_score = 1.0
+        self.last_latency_ms = 0.0
+        self._image_state().is_dirty = True
+        return True
+
     def confirm(self) -> bool:
         if not self.has_images:
             return False
@@ -971,7 +1186,7 @@ class AnnotatorSession:
         if self.current_mask_source != "brush":
             self._brush_base_mask = self.current_mask.copy() if self.current_mask is not None else None
             src = self.current_mask_source
-            self._brush_base_source = src if src in {"box_prompt", "mask_auto"} else None
+            self._brush_base_source = src if src in {"box_prompt", "mask_auto", "polygon"} else None
         target = self.current_mask.astype(np.uint8).copy()
         value = 0 if erase else 1
         if self._last_brush_xy is not None and self._last_brush_erase == erase:
@@ -1010,7 +1225,7 @@ class AnnotatorSession:
         if self.current_mask_source != "brush":
             self._brush_base_mask = self.current_mask.copy() if self.current_mask is not None else None
             src = self.current_mask_source
-            self._brush_base_source = src if src in {"box_prompt", "mask_auto"} else None
+            self._brush_base_source = src if src in {"box_prompt", "mask_auto", "polygon"} else None
         target = self.current_mask.astype(np.uint8).copy()
         value = 0 if erase else 1
         cv2.line(target, (x1i, y1i), (x2i, y2i), color=value, thickness=max(1, rr * 2), lineType=cv2.LINE_AA)
@@ -1189,6 +1404,19 @@ class AnnotatorSession:
                 # In box mode, allow undo to clear the latest box prompt.
                 self.current_box = None
                 self._run_predict()
+            elif self.current_mask_source == "polygon":
+                self.current_mask = None
+                self.sam_mask = None
+                self.current_mask_source = None
+                self.current_brush_radius = None
+                self._last_brush_xy = None
+                self._last_brush_erase = None
+                self._brush_base_mask = None
+                self._brush_base_source = None
+                self._brush_undo_stack.clear()
+                self._brush_stroke_active = False
+                self.last_score = 0.0
+                self.last_latency_ms = 0.0
         elif action == "reset":
             self._cancel_scheduled_enqueue()
             self.points.clear()
@@ -1293,6 +1521,7 @@ class AnnotatorSession:
             if self.current_box is not None:
                 x1, y1, x2, y2 = [int(v) for v in self.current_box]
                 cv2.rectangle(view, (x1, y1), (x2, y2), (80, 220, 255), 2, lineType=cv2.LINE_AA)
+            self._draw_instance_number_tags(view, self._instances(), self.current_mask)
         if image_format == "png":
             ok, enc = cv2.imencode(".png", view, [int(cv2.IMWRITE_PNG_COMPRESSION), 1])
         else:
@@ -1413,11 +1642,18 @@ def build_app(session: AnnotatorSession) -> FastAPI:
         app.mount("/themes", StaticFiles(directory=str(themes_dir)), name="themes")
 
     @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
+    def index() -> HTMLResponse:
         html_path = web_dir / "index.html"
         if not html_path.exists():
             raise HTTPException(status_code=500, detail=f"Missing frontend file: {html_path}")
-        return html_path.read_text(encoding="utf-8")
+        html = html_path.read_text(encoding="utf-8")
+        for asset_name in ("styles.css", "app.js"):
+            asset_path = web_dir / asset_name
+            if not asset_path.exists():
+                raise HTTPException(status_code=500, detail=f"Missing frontend file: {asset_path}")
+            versioned_url = f"/web/{asset_name}?v={asset_path.stat().st_mtime_ns}"
+            html = html.replace(f"/web/{asset_name}", versioned_url)
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/state")
     def api_state() -> JSONResponse:
@@ -1475,6 +1711,18 @@ def build_app(session: AnnotatorSession) -> FastAPI:
     def api_box(data: BoxIn) -> JSONResponse:
         with session.lock:
             session.set_box(float(data.x1), float(data.y1), float(data.x2), float(data.y2))
+            out = session.state()
+        return JSONResponse(out)
+
+    @app.post("/api/polygon")
+    def api_polygon(data: PolygonIn) -> JSONResponse:
+        points = [(float(point.x), float(point.y)) for point in data.points]
+        with session.lock:
+            if not session.set_polygon(points):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Polygon must contain at least three non-collinear points.",
+                )
             out = session.state()
         return JSONResponse(out)
 
